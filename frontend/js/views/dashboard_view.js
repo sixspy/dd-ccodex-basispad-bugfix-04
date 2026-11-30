@@ -2,9 +2,16 @@ window.DashboardView = {
   props: ["summary"],
   template: `
   <div>
+    <div class="panel" v-if="summary.official_violation">
+      <h3 style="color:#b42318">官方位唯一互斥违例</h3>
+      <p class="err">
+        当前 official 行数={{ summary.official_settle_batches }}，
+        期望唯一={{ summary.official_unique_expected }}。升正未降旧导致双官方并存，请立即走结算封批页收敛，禁止当单官方齐套。
+      </p>
+    </div>
     <div class="panel">
       <div class="grid">
-        <div class="kpi" v-for="k in cards" :key="k.label">
+        <div class="kpi" v-for="k in cards" :key="k.label" :class="{ 'kpi-alert': k.alert }">
           <div class="label">{{ k.label }}</div>
           <div class="value">{{ k.value }}</div>
         </div>
@@ -26,7 +33,11 @@ window.DashboardView = {
         { label: "强平排队", value: s.queued_liquidations ?? "-" },
         { label: "草稿费率", value: s.draft_funding ?? "-" },
         { label: "锁定结算", value: s.locked_settle_batches ?? "-" },
-        { label: "官方结算", value: s.official_settle_batches ?? "-" },
+        {
+          label: "官方结算",
+          value: s.official_settle_batches ?? "-",
+          alert: s.official_violation === true,
+        },
         { label: "钱包余额合计", value: (s.wallet_balance_sum ?? 0).toFixed?.(2) ?? s.wallet_balance_sum },
         { label: "合计未实现盈亏", value: (s.aggregate_upnl ?? 0).toFixed?.(2) ?? s.aggregate_upnl },
       ];

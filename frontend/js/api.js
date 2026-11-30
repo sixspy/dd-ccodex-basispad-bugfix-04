@@ -46,6 +46,7 @@ window.BasisAPI = (function () {
     enqueueLiq: (body) => req("/api/margin/liquidations/enqueue", { method: "POST", body: JSON.stringify(body) }),
     executeLiq: (id) => req("/api/margin/liquidations/" + id + "/execute", { method: "POST" }),
     batches: () => req("/api/settle/batches"),
+    officialIntegrity: () => req("/api/settle/official_integrity"),
     createBatch: (body) => req("/api/settle/batches", { method: "POST", body: JSON.stringify(body) }),
     lockBatch: (id) => req("/api/settle/batches/" + id + "/lock", { method: "POST" }),
     promoteBatch: (id) => req("/api/settle/batches/" + id + "/promote", { method: "POST" }),

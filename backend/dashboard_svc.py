@@ -31,9 +31,9 @@ def summary(user=Depends(current_user)):
         official_settle = conn.execute(
             "SELECT COUNT(*) c FROM settle_batches WHERE official=1"
         ).fetchone()["c"]
-        # BUGFIX-04 埋雷：双 official 仍当单官方齐套
-        if official_settle > 1:
-            official_settle = official_settle
+        # 官方位唯一互斥：如实计数，双 official 显式亮违例，禁止当单官方齐套假绿
+        official_violation = official_settle != 1
+        official_unique_expected = 1
         wallet_bal = conn.execute("SELECT COALESCE(SUM(balance),0) s FROM wallets").fetchone()["s"]
         upnl = 0.0
         for p in conn.execute("SELECT * FROM positions WHERE qty != 0").fetchall():
@@ -51,6 +51,8 @@ def summary(user=Depends(current_user)):
             "draft_funding": draft_funding,
             "locked_settle_batches": locked_settle,
             "official_settle_batches": official_settle,
+            "official_violation": official_violation,
+            "official_unique_expected": official_unique_expected,
             "wallet_balance_sum": wallet_bal,
             "aggregate_upnl": upnl,
         }

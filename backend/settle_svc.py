@@ -1,6 +1,8 @@
 """结算封批。"""
 from __future__ import annotations
 
+import sqlite3
+import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,10 +10,14 @@ from pydantic import BaseModel
 
 from auth import current_user, require_roles
 from db import audit, connect, row_to_dict
-from locks import acquire_lock, release_lock
+from locks import OFFICIAL_UNIQUE_RESOURCE, acquire_lock, release_lock
 from policies import assert_writable_role, settle_batch_code, unrealized_pnl
 
 router = APIRouter(prefix="/api/settle", tags=["settle"])
+
+# 进程内「官方位唯一互斥」临界区锁：非阻塞获取，抢不到即 409 败北，保证对打确定性。
+# 跨进程/多 worker 的互斥由 DB 层 BEGIN IMMEDIATE + write_locks 具名锁兜底。
+_PROMOTE_MUTEX = threading.Lock()
 
 
 class BatchBody(BaseModel):
@@ -114,37 +120,114 @@ def lock_batch(bid: int, user=Depends(require_roles("admin", "trader"))):
             conn.commit()
 
 
+@router.get("/official_integrity")
+def official_integrity(user=Depends(current_user)):
+    """官方位唯一互斥元信息：如实暴露当前 official 行数与违例态，禁止假绿。"""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id, code FROM settle_batches WHERE official=1 ORDER BY id"
+        ).fetchall()
+        count = len(rows)
+        return {
+            "official_unique_expected": 1,
+            "official_count": count,
+            "official_violation": count != 1,
+            "official_row_ids": [r["id"] for r in rows],
+            "official_codes": [r["code"] for r in rows],
+        }
+
+
 @router.post("/batches/{bid}/promote")
 def promote_batch(bid: int, user=Depends(require_roles("admin"))):
-    """正式升正：同事务写 official；影子升正由题面另实现。"""
+    """正式升正（甲路径）：全局「官方位唯一互斥」临界区内，同事务先降旧官方位、
+    再升新官方位，降旧与升新同票双写并各落审计；任一步失败整笔回滚，新官方正式零增。
+
+    互斥实现：busy_timeout=0 + BEGIN IMMEDIATE，入口即独占 SQLite 写锁，
+    对打败方在事务入口立即 SQLITE_BUSY -> 409（禁止成功句），胜方临界区内无争用。
+    影子升正（乙路径）本修不实现，禁止第三路折中。
+    """
     assert_writable_role(user["role"])
-    resource = f"settle:{bid}"
-    with connect() as conn:
-        acquire_lock(conn, resource, user["username"], "promote")
+    resource = OFFICIAL_UNIQUE_RESOURCE
+    batch_resource = f"settle:{bid}"
+
+    # 非阻塞获取进程内互斥锁：抢不到说明已有升正在途，败方立即 409，禁止成功句
+    if not _PROMOTE_MUTEX.acquire(blocking=False):
+        raise HTTPException(409, "官方位唯一互斥争用败北：已有升正在途，禁止双官方")
+    try:
+        # busy_timeout=0 + BEGIN IMMEDIATE：跨进程兜底，入口即独占 SQLite 写锁
+        conn = connect(busy_timeout=0)
         try:
-            row = conn.execute("SELECT * FROM settle_batches WHERE id=?", (bid,)).fetchone()
-            if not row:
-                raise HTTPException(404, "批次不存在")
-            if row["status"] != "locked":
-                raise HTTPException(409, "仅 locked 可升正")
-            # 旧官方降版
-            # BUGFIX-04 埋雷：升正事务漏把旧 official 置零
-            # conn.execute(
-            #     "UPDATE settle_batches SET official=0 WHERE official=1"
-            # )
-            conn.execute(
-                "UPDATE settle_batches SET status='official', official=1, version=version+1 WHERE id=?",
-                (bid,),
-            )
-            conn.execute(
-                "UPDATE funding_ledgers SET status='settled' WHERE status='accrued'"
-            )
-            audit(conn, user["username"], "promote", "settle_batch", bid, row["code"])
-            conn.commit()
-            return {"ok": True, "status": "official", "official": 1}
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                conn.rollback()
+                if "locked" in str(exc).lower():
+                    raise HTTPException(
+                        409, "官方位唯一互斥争用败北：已有升正在途，禁止双官方"
+                    )
+                raise HTTPException(500, f"升正回滚，官方位零改：{exc}")
+            try:
+                # 具名互斥锁落痕（同一独占事务内写入，供锁服务/总览观测与争用核销）
+                acquire_lock(conn, resource, user["username"], "promote")
+                acquire_lock(conn, batch_resource, user["username"], "promote")
+                row = conn.execute(
+                    "SELECT * FROM settle_batches WHERE id=?", (bid,)
+                ).fetchone()
+                if not row:
+                    raise HTTPException(404, "批次不存在")
+                if row["status"] != "locked":
+                    raise HTTPException(409, "仅 locked 可升正")
+                # 同事务双写：先降旧官方位（旧行保留，仅 official 置零）
+                old_rows = conn.execute(
+                    "SELECT id, code FROM settle_batches WHERE official=1 AND id!=?",
+                    (bid,),
+                ).fetchall()
+                conn.execute(
+                    "UPDATE settle_batches SET official=0 WHERE official=1 AND id!=?",
+                    (bid,),
+                )
+                for old in old_rows:
+                    audit(
+                        conn,
+                        user["username"],
+                        "demote_official",
+                        "settle_batch",
+                        old["id"],
+                        f"{old['code']} 升正降旧官方位",
+                    )
+                # 再升新官方位（与降旧同一事务，原子单官方）
+                conn.execute(
+                    "UPDATE settle_batches"
+                    " SET status='official', official=1, version=version+1 WHERE id=?",
+                    (bid,),
+                )
+                conn.execute(
+                    "UPDATE funding_ledgers SET status='settled' WHERE status='accrued'"
+                )
+                audit(conn, user["username"], "promote", "settle_batch", bid, row["code"])
+                # 提交前最后一道互斥校验：库里必须恰好一行 official
+                official_count = conn.execute(
+                    "SELECT COUNT(*) c FROM settle_batches WHERE official=1"
+                ).fetchone()["c"]
+                if official_count != 1:
+                    raise sqlite3.IntegrityError(
+                        f"官方位唯一互斥被破坏：official 行数={official_count}"
+                    )
+                # 争用核销单段：提交前在同一事务内释放两把具名锁，随提交原子落盘、无残留
+                release_lock(conn, batch_resource, user["username"])
+                release_lock(conn, resource, user["username"])
+                conn.commit()
+                return {"ok": True, "status": "official", "official": 1}
+            except HTTPException:
+                conn.rollback()
+                raise
+            except Exception as exc:  # 降旧/升新任一步失败：整笔回滚，新官方正式零增
+                conn.rollback()
+                raise HTTPException(500, f"升正回滚，官方位零改：{exc}")
         finally:
-            release_lock(conn, resource, user["username"])
-            conn.commit()
+            conn.close()
+    finally:
+        _PROMOTE_MUTEX.release()
 
 
 @router.post("/batches/{bid}/void")

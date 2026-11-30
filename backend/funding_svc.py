@@ -86,7 +86,17 @@ def accrue_snapshot(sid: int, user=Depends(require_roles("admin", "trader"))):
                 raise HTTPException(404, "快照不存在")
             if snap["status"] != "draft":
                 raise HTTPException(409, "仅 draft 可计提")
-            # 若有官方结算批次覆盖同周期则禁止
+            # 官方位唯一互斥闸：官方位违例（0 行或多行 official）一律拦截，禁止假绿
+            official_rows = conn.execute(
+                "SELECT id FROM settle_batches WHERE official=1"
+            ).fetchall()
+            if len(official_rows) != 1:
+                raise HTTPException(
+                    409,
+                    f"官方位唯一互斥违例：当前 official 行数={len(official_rows)}，"
+                    "正式计提拒绝落账",
+                )
+            # 若有官方结算批次覆盖同周期则给出冲突提示
             conflict = conn.execute(
                 "SELECT 1 FROM settle_batches WHERE official=1 AND status='official'"
             ).fetchone()

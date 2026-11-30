@@ -12,6 +12,10 @@ from db import connect
 
 router = APIRouter(prefix="/api/locks", tags=["locks"])
 
+# 修链锁名「官方位唯一互斥」：所有结算升正只认这一把全局具名锁，
+# 禁止每批各锁各的；任意时刻仅一行 settle_batches.official=1。
+OFFICIAL_UNIQUE_RESOURCE = "settle:official-unique"
+
 
 class LockBody(BaseModel):
     resource: str

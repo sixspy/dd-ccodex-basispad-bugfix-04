@@ -23,6 +23,7 @@ createApp({
     const marginStates = ref([]);
     const liqs = ref([]);
     const batches = ref([]);
+    const officialIntegrity = ref({});
     const riskLimits = ref([]);
     const riskRequests = ref([]);
     const wallets = ref([]);
@@ -62,6 +63,7 @@ createApp({
         BasisAPI.marginStates().then((d) => (marginStates.value = d)),
         BasisAPI.liquidations().then((d) => (liqs.value = d)),
         BasisAPI.batches().then((d) => (batches.value = d)),
+        BasisAPI.officialIntegrity().then((d) => (officialIntegrity.value = d)),
         BasisAPI.riskLimits().then((d) => (riskLimits.value = d)),
         BasisAPI.riskRequests().then((d) => (riskRequests.value = d)),
         BasisAPI.wallets().then((d) => (wallets.value = d)),
@@ -105,6 +107,7 @@ createApp({
     return {
       user, page, loginForm, loginErr, title, summary, instruments, sleeves, tickets, fills,
       fundingSnapshots, fundingLedgers, marks, mtm, marginStates, liqs, batches,
+      officialIntegrity,
       riskLimits, riskRequests, wallets, walletTxs, events, stubs, health,
       refresh, doLogin, doLogout,
     };
@@ -160,7 +163,7 @@ createApp({
       <FundingView v-else-if="page==='funding'" :snapshots="fundingSnapshots" :ledgers="fundingLedgers" :instruments="instruments" @refresh="refresh" />
       <MarksView v-else-if="page==='marks'" :rows="marks" :mtm="mtm" :instruments="instruments" @refresh="refresh" />
       <MarginView v-else-if="page==='margin'" :states="marginStates" :liqs="liqs" :sleeves="sleeves" @refresh="refresh" />
-      <SettleView v-else-if="page==='settle'" :batches="batches" @refresh="refresh" />
+      <SettleView v-else-if="page==='settle'" :batches="batches" :integrity="officialIntegrity" @refresh="refresh" />
       <RiskView v-else-if="page==='risk'" :limits="riskLimits" :requests="riskRequests" :sleeves="sleeves" @refresh="refresh" />
       <WalletsView v-else-if="page==='wallets'" :wallets="wallets" :txs="walletTxs" @refresh="refresh" />
       <HistoryView v-else-if="page==='history'" :events="events" />

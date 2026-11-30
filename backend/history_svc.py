@@ -26,7 +26,8 @@ def timeline(user=Depends(current_user)):
         ).fetchall():
             events.append(dict(r))
         for r in conn.execute(
-            "SELECT id, code, status, created_at, 'settle' AS kind FROM settle_batches ORDER BY id DESC LIMIT 20"
+            "SELECT id, code, status, official, created_at, 'settle' AS kind"
+            " FROM settle_batches ORDER BY id DESC LIMIT 20"
         ).fetchall():
             events.append(dict(r))
         for r in conn.execute(

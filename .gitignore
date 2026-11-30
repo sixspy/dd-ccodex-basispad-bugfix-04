@@ -1,0 +1,9 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 测试与本地运行库（正式种子库 data/app.db 仍由 git 跟踪）
+data/test_*.db
+.pytest_cache/

@@ -47,6 +47,10 @@ body {
 .kpi { background: #121b28; border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
 .kpi .label { color: var(--muted); font-size: 12px; }
 .kpi .value { font-size: 22px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.kpi-alert { border-color: var(--danger); background: #2a1416; }
+.kpi-alert .value { color: var(--danger); }
+tr.row-alert { background: #2a1416; }
+tr.row-alert td { color: #ffb4b0; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; }
 th { color: var(--muted); font-weight: 600; }
